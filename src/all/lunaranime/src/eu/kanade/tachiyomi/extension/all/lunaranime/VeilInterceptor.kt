@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.util.Base64
 import keiyoushi.source.model.Page
 import keiyoushi.utils.parseAs
+import keiyoushi.utils.sha256
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -28,7 +29,7 @@ class VeilInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val chapterImage = request.tag(Page::class.java) != null
-        if (chapterImage && request.url.encodedPath.isDecoyPath()) throw IOException(DECOY_IMAGE_MESSAGE)
+        if (request.url.encodedPath.isDecoyPath()) throw IOException(DECOY_IMAGE_MESSAGE)
 
         val veilKey = request.url.fragment
             ?.takeIf { it.startsWith(VEIL_FRAGMENT_PREFIX) }
@@ -63,9 +64,16 @@ class VeilInterceptor(
     }
 
     private fun Response.checkForDecoy(chapterImage: Boolean): Response {
-        if (chapterImage && generateSequence(this) { it.priorResponse }.any { it.request.url.encodedPath.isDecoyPath() }) {
+        if (generateSequence(this) { it.priorResponse }.any { it.request.url.encodedPath.isDecoyPath() }) {
             close()
             throw IOException(DECOY_IMAGE_MESSAGE)
+        }
+        if (chapterImage && isSuccessful && (body.contentLength() == DECOY_BANNER_BYTES || (body.contentLength() < 0 && body.contentType()?.subtype == "png"))) {
+            val preview = peekBody(DECOY_BANNER_BYTES + 1).bytes()
+            if (preview.size.toLong() == DECOY_BANNER_BYTES && preview.sha256().toHexString() == DECOY_BANNER_SHA256) {
+                close()
+                throw IOException(DECOY_IMAGE_MESSAGE)
+            }
         }
         return this
     }
@@ -104,6 +112,8 @@ class VeilInterceptor(
     companion object {
         private const val PAGE_RETRIES = 4
         private const val RETRY_STEP_MS = 600L
+        private const val DECOY_BANNER_BYTES = 644131L
+        private const val DECOY_BANNER_SHA256 = "df5d5a270e29760ea310eccd4c131bc73271c647d3780c0d09e3bc93fe864ac4"
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
     }
 }

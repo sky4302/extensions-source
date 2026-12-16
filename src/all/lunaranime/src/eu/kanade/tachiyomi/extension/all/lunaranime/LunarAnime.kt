@@ -432,9 +432,13 @@ abstract class LunarAnime :
                     }
                     delay(POLL_INTERVAL)
                 }
+            } catch (e: Throwable) {
+                closed = true
+                scope.resolve(Unit)
+                throw e
             } finally {
                 if (shown) scope.hideFromUser()
-                scope.evaluateJs("location.replace('about:blank')")
+                if (!closed) scope.evaluateJs("location.replace('about:blank')")
             }
         }
 
@@ -470,9 +474,9 @@ abstract class LunarAnime :
         private const val READER_SCRIPT = "/assets/lunar-reader.js"
         private val TAB_TIMEOUT = 24.hours
         private val IDLE_TIMEOUT = 30.minutes
-        private val READ_TIMEOUT = 60.seconds
+        private val READ_TIMEOUT = 150.seconds
         private val CHECK_TIMEOUT = 3.minutes
-        private val CHECK_GRACE = 5.seconds
+        private val CHECK_GRACE = 1.seconds
         private val POLL_INTERVAL = 500.milliseconds
         private val SCRIPT_TIMEOUT = 5.seconds
         private val VEIL_SETTLE = 2.seconds
@@ -514,7 +518,13 @@ abstract class LunarAnime :
 
                 if (typeof origFetch === 'function') {
                     window.fetch = function (input, init) {
-                        const track = init && init.credentials === 'omit';
+                        const url = typeof input === 'string' ? input : (input && input.url) || '';
+                        const track = Boolean(
+                            init &&
+                            init.credentials === 'omit' &&
+                            !url.includes('/api/') &&
+                            (url.includes('/mangas/') || url.includes('.svg')),
+                        );
                         if (track) pendingFetchVeils++;
                         return origFetch.apply(this, arguments).finally(() => {
                             if (track && pendingFetchVeils > 0) pendingFetchVeils--;
