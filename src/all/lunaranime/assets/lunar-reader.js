@@ -4,6 +4,7 @@
     const ZOOM = '0.05';
     const HOOK_KEY = Symbol.for('__lunarReaderHook');
     const COLLECTED_KEY = Symbol.for('__lunarReaderCollected');
+    const TOTAL_KEY = Symbol.for('__lunarReaderTotal');
 
     function fields(value) {
         const out = {};
@@ -86,19 +87,21 @@
         return found;
     }
 
-    const endAnchor = document.getElementById('chapter-end-anchor');
-    const container = endAnchor?.previousElementSibling;
-    if (container && container.children.length > 0) {
+    const wrappers = [...document.querySelectorAll('[data-page-index]')];
+    if (wrappers.length > 0) {
         const hook = window[HOOK_KEY];
         const collected = window[COLLECTED_KEY] || (window[COLLECTED_KEY] = new Map());
-        const total = container.children.length;
+        let total = Math.max(window[TOTAL_KEY] || 0, wrappers.length);
         let sawDecoy = false;
-        let pendingVeil = false;
+        let pendingVeil = Boolean(hook?.hasPending?.());
 
         document.documentElement.style.zoom = ZOOM;
 
-        for (let i = 0; i < total; i++) {
-            const wrapper = container.children[i];
+        for (const wrapper of wrappers) {
+            const idx = Number.parseInt(wrapper.getAttribute('data-page-index') || '', 10);
+            if (!Number.isInteger(idx) || idx < 0) continue;
+            if (idx + 1 > total) total = idx + 1;
+
             const img = wrapper.querySelector('img[draggable="false"]') || wrapper.querySelector('img');
             const rawSrc = img?.getAttribute('src') || '';
             if (!rawSrc || rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) continue;
@@ -136,11 +139,12 @@
                     pendingVeil = true;
                     continue;
                 }
-                collected.set(i, { url: absUrl, tiles });
-            } else if (!collected.has(i)) {
-                collected.set(i, { url: absUrl, tiles: [] });
+                collected.set(idx, { url: absUrl, tiles });
+            } else if (!collected.has(idx)) {
+                collected.set(idx, { url: absUrl, tiles: [] });
             }
         }
+        window[TOTAL_KEY] = total;
 
         const page = document.documentElement;
         window.scrollTo({ top: step * window.innerHeight, behavior: 'instant' });
@@ -148,9 +152,10 @@
 
         const pages = [];
         let veilCount = 0;
-        if (collected.size === total) {
+        if (total > 0 && collected.size === total) {
             for (let i = 0; i < total; i++) {
                 const entry = collected.get(i);
+                if (!entry) break;
                 pages.push(entry);
                 veilCount += entry.tiles.length;
             }

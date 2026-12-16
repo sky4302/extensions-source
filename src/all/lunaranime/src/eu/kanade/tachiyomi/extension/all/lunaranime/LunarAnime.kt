@@ -369,7 +369,11 @@ abstract class LunarAnime :
         // Page images stay with the app; 64x64 satisfies the site's naturalWidth > 32 check without tripping 1x1 traps
         private fun intercept(request: WebResourceRequest): WebResourceResponse? {
             val host = request.url.host
-            if (request.requestHeaders["Accept"]?.startsWith("image/") != true || (host != CDN_HOST && host != apiHost)) return null
+            if (request.requestHeaders["Accept"]?.startsWith("image/") != true ||
+                (host != CDN_HOST && host != apiHost && host != LEGACY_API_HOST)
+            ) {
+                return null
+            }
             return WebResourceResponse("image/png", null, ByteArrayInputStream(PLACEHOLDER_PNG))
         }
 
@@ -462,6 +466,7 @@ abstract class LunarAnime :
     companion object {
         private const val LOGIN_MESSAGE = "Log in via WebView to read chapters"
         private const val CDN_HOST = "vault.lunarx.cz"
+        private const val LEGACY_API_HOST = "api.lunarx.cz"
         private const val READER_SCRIPT = "/assets/lunar-reader.js"
         private val TAB_TIMEOUT = 24.hours
         private val IDLE_TIMEOUT = 30.minutes
@@ -484,7 +489,12 @@ abstract class LunarAnime :
                 if (window[HOOK_KEY]) return;
                 const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
                 const origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+                const origFetch = window.fetch;
+                const origPostMessage = typeof Worker !== 'undefined' ? Worker.prototype.postMessage : null;
                 const readyCanvases = new WeakSet();
+                const wrappedWorkers = new WeakSet();
+                const pendingWorkerIds = new Set();
+                let pendingFetchVeils = 0;
 
                 CanvasRenderingContext2D.prototype.drawImage = function (image) {
                     if (
@@ -502,9 +512,41 @@ abstract class LunarAnime :
                     return result;
                 };
 
+                if (typeof origFetch === 'function') {
+                    window.fetch = function (input, init) {
+                        const track = init && init.credentials === 'omit';
+                        if (track) pendingFetchVeils++;
+                        return origFetch.apply(this, arguments).finally(() => {
+                            if (track && pendingFetchVeils > 0) pendingFetchVeils--;
+                        });
+                    };
+                }
+
+                if (origPostMessage) {
+                    Worker.prototype.postMessage = function (message) {
+                        const id = message && (message.op === 'measure' || message.op === 'tile' || message.op === 'patch')
+                            ? message.id
+                            : null;
+                        if (typeof id === 'number') {
+                            pendingWorkerIds.add(id);
+                            if (!wrappedWorkers.has(this) && typeof this.addEventListener === 'function') {
+                                wrappedWorkers.add(this);
+                                this.addEventListener('message', (ev) => {
+                                    if (ev && ev.data && typeof ev.data.id === 'number') {
+                                        pendingWorkerIds.delete(ev.data.id);
+                                    }
+                                });
+                                this.addEventListener('error', () => pendingWorkerIds.clear());
+                            }
+                        }
+                        return origPostMessage.apply(this, arguments);
+                    };
+                }
+
                 Object.defineProperty(window, HOOK_KEY, {
                     value: {
                         isReady: (canvas) => readyCanvases.has(canvas),
+                        hasPending: () => pendingFetchVeils > 0 || pendingWorkerIds.size > 0,
                         capture: (canvas) => {
                             if (!readyCanvases.has(canvas) || !canvas.width || !canvas.height) return null;
                             try {
