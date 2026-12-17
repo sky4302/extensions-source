@@ -8,6 +8,7 @@ import android.util.Base64
 import keiyoushi.source.model.Page
 import keiyoushi.utils.parseAs
 import keiyoushi.utils.sha256
+import okhttp3.HttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
@@ -17,7 +18,7 @@ import okio.Buffer
 import java.io.File
 import java.io.IOException
 
-internal val DECOY_IMAGE_PATHS = listOf("/api/cdn/p/", "/api/manga/pg/")
+internal val DECOY_IMAGE_PATHS = listOf("/api/cdn/p/", "/api/manga/pg/", "/cdn/admin/manga/unknown/")
 internal const val DECOY_IMAGE_MESSAGE = "Lunar Manga returned placeholder images. Open the chapter in WebView and try again."
 internal const val VEIL_FRAGMENT_PREFIX = "veil="
 
@@ -97,9 +98,15 @@ class VeilInterceptor(
         }
     }
 
-    // The vault answers 503 while it prepares a file; the site's reader retries after 600 ms, 1200 ms, ...
+    // The vault answers 503 while it prepares a file; signed URLs with expired tokens fall back to the unsigned path on 404
     private fun Interceptor.Chain.proceedWithRetry(request: Request, retries: Int): Response {
         var response = proceed(request)
+        if (response.code == 404 && request.url.host == cdnHost) {
+            stripSignedSuffix(request.url)?.let { fallbackUrl ->
+                response.close()
+                response = proceed(request.newBuilder().url(fallbackUrl).build())
+            }
+        }
         repeat(retries) { attempt ->
             if (response.code != 503 || call().isCanceled()) return response
             response.close()
@@ -109,11 +116,21 @@ class VeilInterceptor(
         return response
     }
 
+    private fun stripSignedSuffix(url: HttpUrl): HttpUrl? {
+        val segments = url.encodedPathSegments
+        val last = segments.lastOrNull() ?: return null
+        val match = SIGNED_SUFFIX_REGEX.matchEntire(last) ?: return null
+        if (match.groupValues[2] == "70000000") return null
+        val unsigned = match.groupValues[1] + match.groupValues[3]
+        return url.newBuilder().setEncodedPathSegment(segments.lastIndex, unsigned).build()
+    }
+
     companion object {
         private const val PAGE_RETRIES = 4
         private const val RETRY_STEP_MS = 600L
         private const val DECOY_BANNER_BYTES = 644131L
         private const val DECOY_BANNER_SHA256 = "df5d5a270e29760ea310eccd4c131bc73271c647d3780c0d09e3bc93fe864ac4"
+        private val SIGNED_SUFFIX_REGEX = Regex("""^(.+)~(0|[1-9a-f][0-9a-f]{0,7})-[0-9a-f]{12}(\.[^.]+)$""")
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
     }
 }

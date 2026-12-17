@@ -54,6 +54,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
@@ -83,6 +84,8 @@ abstract class LunarAnime :
     private val veilCacheDir by lazy { File(applicationContext.cacheDir, "lunar_veils").apply { mkdirs() } }
 
     override fun OkHttpClient.Builder.configureClient() = this
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor(::authorize)
         .addInterceptor(VeilInterceptor(CDN_HOST, veilCacheDir))
         .rateLimit(2) { it.host == apiHost }
