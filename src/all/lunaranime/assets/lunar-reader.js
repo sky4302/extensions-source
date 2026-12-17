@@ -173,6 +173,21 @@
                 veilCount += entry.tiles.length;
             }
         }
+        const first = wrappers[0];
+        const firstImg = first?.querySelector('img[draggable="false"]') || first?.querySelector('img');
+        const firstSrc = firstImg?.getAttribute('src') || '';
+        const firstTag = first?.querySelector('canvas')
+            ? 'C'
+            : firstImg
+                ? 'I' + (!firstSrc ? 'e' : firstSrc.startsWith('blob:') ? 'b' : firstSrc.startsWith('data:') ? 'd' : 'u')
+                : (first?.textContent || '').includes('Loading')
+                    ? 'L'
+                    : (first?.firstElementChild ? 'E' : '0');
+        const firstBox = first?.getBoundingClientRect?.();
+        const boxStr = firstBox ? `${Math.round(firstBox.width)}x${Math.round(firstBox.height)}` : '';
+        const ioStr = hook?.ioInfo?.() || 'x';
+        const diag = `h${hook ? 1 : 0} o${ioStr} ${firstTag} ${boxStr}`.trim();
+
         return {
             pages: pages.length === total ? pages : null,
             total,
@@ -183,6 +198,7 @@
             bottom,
             decoy: sawDecoy,
             path: typeof location !== 'undefined' ? location.pathname : null,
+            diag,
         };
     }
 

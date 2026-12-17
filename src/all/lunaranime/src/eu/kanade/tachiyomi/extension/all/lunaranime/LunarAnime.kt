@@ -471,7 +471,7 @@ abstract class LunarAnime :
                     if (deadline.hasPassedNow()) {
                         val baseMsg = if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView"
                         val stateDetail = lastState?.let {
-                            "${it.total} img=${it.mounted} col=${it.collected} v=${it.veilCount} p=${it.pendingVeil} c=${it.check} ${it.path}"
+                            "${it.total} i${it.mounted} c${it.collected} ${it.diag ?: ""} v${it.veilCount} ${it.path}".trim()
                         } ?: "nav=${navigations > before} noState"
                         val detail = listOfNotNull(resourceError, stateDetail).joinToString("; ")
                         throw IOException("$baseMsg [$detail]")
@@ -548,6 +548,7 @@ abstract class LunarAnime :
                 // Blink's compositor suspends native IntersectionObserver in an unattached WebView; compute from layout geometry instead.
                 const ioInstances = new Set();
                 let ioTimer = null;
+                let ioHits = 0;
                 function parseRootMargin(str, rw, rh) {
                     const tokens = String(str || '0px').trim().split(/\s+/).filter(Boolean).map((tok) => {
                         const m = tok.match(/^(-?[\d.]+)(px|%)?$/i);
@@ -620,6 +621,7 @@ abstract class LunarAnime :
                         }
                         if (obs._last.get(target) !== isIntersecting) {
                             obs._last.set(target, isIntersecting);
+                            if (isIntersecting) ioHits++;
                             entries.push({
                                 target,
                                 isIntersecting,
@@ -752,6 +754,11 @@ abstract class LunarAnime :
                 Object.defineProperty(window, HOOK_KEY, {
                     value: {
                         flushObservers: flushAllObservers,
+                        ioInfo: () => {
+                            let targets = 0;
+                            for (const obs of ioInstances) targets += obs._targets.size;
+                            return ioInstances.size + ':' + targets + ':' + ioHits;
+                        },
                         isReady: (canvas) => readyCanvases.has(canvas),
                         hasPending: () => pendingFetchVeils > 0 || pendingWorkerIds.size > 0,
                         capture: (canvas) => {
