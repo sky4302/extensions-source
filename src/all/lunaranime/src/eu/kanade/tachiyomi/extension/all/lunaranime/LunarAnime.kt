@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.extension.all.lunaranime
 
 import android.util.Base64
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.preference.PreferenceScreen
@@ -18,6 +19,7 @@ import keiyoushi.source.model.Page
 import keiyoushi.source.model.SChapter
 import keiyoushi.source.model.SManga
 import keiyoushi.source.model.SMangaUpdate
+import keiyoushi.utils.NativeWebViewApi
 import keiyoushi.utils.TURNSTILE_AREA
 import keiyoushi.utils.WebViewScope
 import keiyoushi.utils.applicationContext
@@ -341,6 +343,9 @@ abstract class LunarAnime :
         private var failure: Throwable? = null
 
         @Volatile
+        private var resourceError: String? = null
+
+        @Volatile
         var closed = false
             private set
 
@@ -348,14 +353,25 @@ abstract class LunarAnime :
             tabScope.launch {
                 try {
                     runWebView<Unit>(TAB_TIMEOUT) {
+                        userAgent = userAgent.replace(WV_UA_REGEX, "").replace("Version/4.0 ", "")
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
+                        configureNativeWebView()
                         onPageStarted { navigations++ }
                         onPageFinished { ready.complete(this) }
+                        onReceivedError { request, error ->
+                            val host = request.url.host.orEmpty()
+                            val desc = error.description?.toString().orEmpty()
+                            if (host in WATCHED_HOSTS && !desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                                resourceError = "$host: $desc (${error.errorCode})"
+                            }
+                        }
                         interceptRequest(::intercept)
                         injectAtDocumentStart(HOOK_SCRIPT, setOf(baseUrl))
                         poll(IDLE_TIMEOUT / 4) {
                             if (lastUsed.elapsedNow() > IDLE_TIMEOUT) resolve(Unit)
                         }
-                        loadData(baseUrl, "<script>indexedDB.deleteDatabase('lunar-serenity')</script>")
+                        loadData(baseUrl, """<link rel="icon" href="data:,">""")
                     }
                 } catch (e: Throwable) {
                     failure = e
@@ -363,6 +379,17 @@ abstract class LunarAnime :
                 } finally {
                     closed = true
                 }
+            }
+        }
+
+        @OptIn(NativeWebViewApi::class)
+        private fun WebViewScope<Unit>.configureNativeWebView() {
+            withNativeWebView { webView ->
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(webView, true)
+                }
+                webView.settings.databaseEnabled = true
             }
         }
 
@@ -380,6 +407,7 @@ abstract class LunarAnime :
         suspend fun read(url: String, script: (step: Int) -> String): LunarReaderState {
             val scope = ready.await()
             val before = navigations
+            resourceError = null
             scope.evaluateJs("location.assign(${url.toJsonString()})")
 
             var deadline = TimeSource.Monotonic.markNow() + READ_TIMEOUT
@@ -428,11 +456,14 @@ abstract class LunarAnime :
                         deadline = TimeSource.Monotonic.markNow() + READ_TIMEOUT
                     }
                     if (deadline.hasPassedNow()) {
-                        throw IOException(if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView")
+                        val baseMsg = if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView"
+                        val errDetail = resourceError?.let { " [$it]" }.orEmpty()
+                        throw IOException("$baseMsg$errDetail")
                     }
                     delay(POLL_INTERVAL)
                 }
             } catch (e: Throwable) {
+                if (sawDecoy) scope.evaluateJs("indexedDB.deleteDatabase('lunar-serenity')")
                 closed = true
                 scope.resolve(Unit)
                 throw e
@@ -471,6 +502,9 @@ abstract class LunarAnime :
         private const val LOGIN_MESSAGE = "Log in via WebView to read chapters"
         private const val CDN_HOST = "vault.lunarx.cz"
         private const val LEGACY_API_HOST = "api.lunarx.cz"
+        private const val CAP_HOST = "cap.lunarx.cz"
+        private val WV_UA_REGEX = Regex(""";\s*wv\b""")
+        private val WATCHED_HOSTS = setOf(CDN_HOST, LEGACY_API_HOST, CAP_HOST, "api.lunarx.lol", "lunarx.lol", "js.hcaptcha.com", "hcaptcha.com")
         private const val READER_SCRIPT = "/assets/lunar-reader.js"
         private val TAB_TIMEOUT = 24.hours
         private val IDLE_TIMEOUT = 30.minutes
@@ -491,6 +525,10 @@ abstract class LunarAnime :
             (() => {
                 const HOOK_KEY = Symbol.for('__lunarReaderHook');
                 if (window[HOOK_KEY]) return;
+                try {
+                    Object.defineProperty(Document.prototype, 'hidden', { get: () => false, configurable: true });
+                    Object.defineProperty(Document.prototype, 'visibilityState', { get: () => 'visible', configurable: true });
+                } catch {}
                 const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
                 const origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
                 const origFetch = window.fetch;
