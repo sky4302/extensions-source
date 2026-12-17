@@ -92,10 +92,12 @@
         const hook = window[HOOK_KEY];
         const collected = window[COLLECTED_KEY] || (window[COLLECTED_KEY] = new Map());
         let total = Math.max(window[TOTAL_KEY] || 0, wrappers.length);
+        let mounted = 0;
         let sawDecoy = false;
         let pendingVeil = Boolean(hook?.hasPending?.());
 
         document.documentElement.style.zoom = ZOOM;
+        hook?.flushObservers?.();
 
         for (const wrapper of wrappers) {
             const idx = Number.parseInt(wrapper.getAttribute('data-page-index') || '', 10);
@@ -105,6 +107,7 @@
             const img = wrapper.querySelector('img[draggable="false"]') || wrapper.querySelector('img');
             const rawSrc = img?.getAttribute('src') || '';
             if (!rawSrc || rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')) continue;
+            mounted++;
 
             let absUrl;
             try {
@@ -147,7 +150,8 @@
         window[TOTAL_KEY] = total;
 
         const page = document.documentElement;
-        const bottom = step * window.innerHeight >= page.scrollHeight;
+        const vh = window.innerHeight || page.clientHeight || 800;
+        const bottom = step * vh >= page.scrollHeight;
         const firstUncollected = bottom ? wrappers.find((wrapper) => {
             const idx = Number.parseInt(wrapper.getAttribute('data-page-index') || '', 10);
             return Number.isInteger(idx) && idx >= 0 && !collected.has(idx);
@@ -155,8 +159,9 @@
         if (firstUncollected) {
             firstUncollected.scrollIntoView?.({ block: 'center', behavior: 'instant' });
         } else {
-            window.scrollTo({ top: step * window.innerHeight, behavior: 'instant' });
+            window.scrollTo({ top: step * vh, behavior: 'instant' });
         }
+        hook?.flushObservers?.();
 
         const pages = [];
         let veilCount = 0;
@@ -171,6 +176,7 @@
         return {
             pages: pages.length === total ? pages : null,
             total,
+            mounted,
             collected: collected.size,
             veilCount,
             pendingVeil,

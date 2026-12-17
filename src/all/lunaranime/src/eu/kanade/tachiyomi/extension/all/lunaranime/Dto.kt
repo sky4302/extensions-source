@@ -140,6 +140,7 @@ class LunarVeilCache(
 class LunarReaderState(
     val pages: List<LunarReaderPage>?,
     val total: Int = 0,
+    val mounted: Int = 0,
     val collected: Int = 0,
     val veilCount: Int = 0,
     val pendingVeil: Boolean = false,

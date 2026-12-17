@@ -399,12 +399,20 @@ abstract class LunarAnime :
         // Page images stay with the app; 64x64 satisfies the site's naturalWidth > 32 check without tripping 1x1 traps
         private fun intercept(request: WebResourceRequest): WebResourceResponse? {
             val host = request.url.host
-            if (request.requestHeaders["Accept"]?.startsWith("image/") != true ||
+            val accept = request.requestHeaders.entries.firstOrNull { it.key.equals("Accept", ignoreCase = true) }?.value
+            if (accept?.startsWith("image/") != true ||
                 (host != CDN_HOST && host != apiHost && host != LEGACY_API_HOST)
             ) {
                 return null
             }
-            return WebResourceResponse("image/png", null, ByteArrayInputStream(PLACEHOLDER_PNG))
+            return WebResourceResponse(
+                "image/png",
+                null,
+                200,
+                "OK",
+                mapOf("Access-Control-Allow-Origin" to "*"),
+                ByteArrayInputStream(PLACEHOLDER_PNG),
+            )
         }
 
         suspend fun read(url: String, script: (step: Int) -> String): LunarReaderState {
@@ -463,8 +471,8 @@ abstract class LunarAnime :
                     if (deadline.hasPassedNow()) {
                         val baseMsg = if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView"
                         val stateDetail = lastState?.let {
-                            "total=${it.total}, col=${it.collected}, veil=${it.veilCount}, pending=${it.pendingVeil}, check=${it.check}, path=${it.path}"
-                        } ?: "nav=${navigations > before}, noState"
+                            "${it.total} img=${it.mounted} col=${it.collected} v=${it.veilCount} p=${it.pendingVeil} c=${it.check} ${it.path}"
+                        } ?: "nav=${navigations > before} noState"
                         val detail = listOfNotNull(resourceError, stateDetail).joinToString("; ")
                         throw IOException("$baseMsg [$detail]")
                     }
@@ -537,6 +545,144 @@ abstract class LunarAnime :
                     Object.defineProperty(Document.prototype, 'hidden', { get: () => false, configurable: true });
                     Object.defineProperty(Document.prototype, 'visibilityState', { get: () => 'visible', configurable: true });
                 } catch {}
+                // Blink's compositor suspends native IntersectionObserver in an unattached WebView; compute from layout geometry instead.
+                const ioInstances = new Set();
+                let ioTimer = null;
+                function parseRootMargin(str, rw, rh) {
+                    const tokens = String(str || '0px').trim().split(/\s+/).filter(Boolean).map((tok) => {
+                        const m = tok.match(/^(-?[\d.]+)(px|%)?$/i);
+                        const num = m ? Number.parseFloat(m[1]) : 0;
+                        return { val: Number.isFinite(num) ? num : 0, pct: m?.[2] === '%' };
+                    });
+                    const t = tokens[0] || { val: 0, pct: false };
+                    const r = tokens[1] || t;
+                    const b = tokens[2] || t;
+                    const l = tokens[3] || r;
+                    return {
+                        top: t.pct ? (t.val / 100) * rh : t.val,
+                        right: r.pct ? (r.val / 100) * rw : r.val,
+                        bottom: b.pct ? (b.val / 100) * rh : b.val,
+                        left: l.pct ? (l.val / 100) * rw : l.val,
+                    };
+                }
+                function evaluateObserver(obs) {
+                    let rootRect;
+                    const root = obs.root;
+                    if (root && root.nodeType === 1 && typeof root.getBoundingClientRect === 'function') {
+                        rootRect = root.getBoundingClientRect();
+                    } else {
+                        const vw = window.innerWidth || document.documentElement?.clientWidth || 1080;
+                        const vh = window.innerHeight || document.documentElement?.clientHeight || 2400;
+                        rootRect = { top: 0, left: 0, right: vw, bottom: vh, width: vw, height: vh };
+                    }
+                    const m = parseRootMargin(obs.rootMargin, rootRect.width, rootRect.height);
+                    const bounds = {
+                        top: rootRect.top - m.top,
+                        left: rootRect.left - m.left,
+                        right: rootRect.right + m.right,
+                        bottom: rootRect.bottom + m.bottom,
+                    };
+                    bounds.width = Math.max(0, bounds.right - bounds.left);
+                    bounds.height = Math.max(0, bounds.bottom - bounds.top);
+                    const minT = obs._minThreshold;
+                    const entries = [];
+                    for (const target of [...obs._targets]) {
+                        if (!obs._targets.has(target)) continue;
+                        const connected = target && (typeof target.isConnected !== 'boolean' || target.isConnected);
+                        let tRect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+                        let hasBox = false;
+                        if (connected && typeof target.getBoundingClientRect === 'function') {
+                            tRect = target.getBoundingClientRect();
+                            const rectsLen = typeof target.getClientRects === 'function' ? target.getClientRects().length : 1;
+                            hasBox = tRect.width > 0 || tRect.height > 0 || rectsLen > 0;
+                        }
+                        let isIntersecting = false;
+                        let ratio = 0;
+                        let iRect = { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+                        if (hasBox) {
+                            const left = Math.max(bounds.left, tRect.left);
+                            const top = Math.max(bounds.top, tRect.top);
+                            const right = Math.min(bounds.right, tRect.right);
+                            const bottom = Math.min(bounds.bottom, tRect.bottom);
+                            const iw = Math.max(0, right - left);
+                            const ih = Math.max(0, bottom - top);
+                            const area = tRect.width * tRect.height;
+                            if (area > 0) {
+                                ratio = Math.min(1, (iw * ih) / area);
+                                isIntersecting = iw > 0 && ih > 0 && (minT === 0 ? true : ratio >= minT);
+                            } else if (right >= left && bottom >= top) {
+                                ratio = 1;
+                                isIntersecting = true;
+                            }
+                            if (isIntersecting) {
+                                iRect = { top, left, right, bottom, width: iw, height: ih };
+                            }
+                        }
+                        if (obs._last.get(target) !== isIntersecting) {
+                            obs._last.set(target, isIntersecting);
+                            entries.push({
+                                target,
+                                isIntersecting,
+                                intersectionRatio: ratio,
+                                boundingClientRect: tRect,
+                                intersectionRect: iRect,
+                                rootBounds: bounds,
+                                time: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+                            });
+                        }
+                    }
+                    if (entries.length) {
+                        try { obs._cb(entries, obs); } catch {}
+                    }
+                }
+                function flushAllObservers() {
+                    if (ioInstances.size === 0) return;
+                    for (const obs of [...ioInstances]) evaluateObserver(obs);
+                }
+                function scheduleIoFlush() {
+                    if (!ioTimer && typeof setTimeout === 'function') {
+                        ioTimer = setTimeout(() => {
+                            ioTimer = null;
+                            flushAllObservers();
+                        }, 16);
+                    }
+                }
+                window.IntersectionObserver = class {
+                    constructor(cb, options = {}) {
+                        this._cb = cb;
+                        this.root = options?.root ?? null;
+                        this.rootMargin = String(options?.rootMargin ?? '0px 0px 0px 0px');
+                        const rawT = Array.isArray(options?.threshold) ? options.threshold : [options?.threshold ?? 0];
+                        this.thresholds = rawT.length ? rawT : [0];
+                        this._minThreshold = Math.min(...this.thresholds);
+                        this._targets = new Set();
+                        this._last = new WeakMap();
+                    }
+                    observe(target) {
+                        if (!target || this._targets.has(target)) return;
+                        this._targets.add(target);
+                        ioInstances.add(this);
+                        scheduleIoFlush();
+                    }
+                    unobserve(target) {
+                        this._targets.delete(target);
+                        this._last.delete(target);
+                        if (this._targets.size === 0) ioInstances.delete(this);
+                    }
+                    disconnect() {
+                        this._targets.clear();
+                        this._last = new WeakMap();
+                        ioInstances.delete(this);
+                    }
+                    takeRecords() { return []; }
+                };
+                if (typeof window.addEventListener === 'function') {
+                    window.addEventListener('scroll', scheduleIoFlush, { passive: true, capture: true });
+                    window.addEventListener('resize', scheduleIoFlush, { passive: true });
+                }
+                if (typeof setInterval === 'function') {
+                    setInterval(flushAllObservers, 250);
+                }
                 const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
                 const origDrawImage = CanvasRenderingContext2D.prototype.drawImage;
                 const origFetch = window.fetch;
@@ -605,6 +751,7 @@ abstract class LunarAnime :
 
                 Object.defineProperty(window, HOOK_KEY, {
                     value: {
+                        flushObservers: flushAllObservers,
                         isReady: (canvas) => readyCanvases.has(canvas),
                         hasPending: () => pendingFetchVeils > 0 || pendingWorkerIds.size > 0,
                         capture: (canvas) => {
