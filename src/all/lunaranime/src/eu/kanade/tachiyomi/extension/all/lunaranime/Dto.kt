@@ -140,6 +140,7 @@ class LunarVeilCache(
 class LunarReaderState(
     val pages: List<LunarReaderPage>?,
     val total: Int = 0,
+    val collected: Int = 0,
     val veilCount: Int = 0,
     val pendingVeil: Boolean = false,
     val bottom: Boolean = false,
@@ -151,6 +152,7 @@ class LunarReaderState(
     val turnstile: Boolean = false,
     val area: String?,
     val decoy: Boolean = false,
+    val path: String?,
 )
 
 @Serializable

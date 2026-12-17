@@ -171,10 +171,12 @@
         return {
             pages: pages.length === total ? pages : null,
             total,
+            collected: collected.size,
             veilCount,
             pendingVeil,
             bottom,
             decoy: sawDecoy,
+            path: typeof location !== 'undefined' ? location.pathname : null,
         };
     }
 
@@ -203,5 +205,6 @@
         check: turnstile || puzzleOpen || visible('textarea[name="h-captcha-response"], iframe[src*="hcaptcha"]'),
         turnstile,
         area: puzzleOpen ? puzzle : null,
+        path: typeof location !== 'undefined' ? location.pathname : null,
     };
 })

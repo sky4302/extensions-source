@@ -420,11 +420,13 @@ abstract class LunarAnime :
             var pagesSince: TimeMark? = null
             var shown = false
             var sawDecoy = false
+            var lastState: LunarReaderState? = null
             try {
                 while (true) {
                     if (closed) throw failure as? IOException ?: IOException("The reader was closed, try again", failure)
                     lastUsed = TimeSource.Monotonic.markNow()
                     val state = if (navigations > before) scope.evaluate(script(step))?.parseAs<LunarReaderState?>() else null
+                    if (state != null) lastState = state
                     if (state?.pages != null && !state.pendingVeil) {
                         sawDecoy = false
                         val since = if (state.veilCount != passVeils) {
@@ -460,8 +462,11 @@ abstract class LunarAnime :
                     }
                     if (deadline.hasPassedNow()) {
                         val baseMsg = if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView"
-                        val errDetail = resourceError?.let { " [$it]" }.orEmpty()
-                        throw IOException("$baseMsg$errDetail")
+                        val stateDetail = lastState?.let {
+                            "total=${it.total}, col=${it.collected}, veil=${it.veilCount}, pending=${it.pendingVeil}, check=${it.check}, path=${it.path}"
+                        } ?: "nav=${navigations > before}, noState"
+                        val detail = listOfNotNull(resourceError, stateDetail).joinToString("; ")
+                        throw IOException("$baseMsg [$detail]")
                     }
                     delay(POLL_INTERVAL)
                 }
