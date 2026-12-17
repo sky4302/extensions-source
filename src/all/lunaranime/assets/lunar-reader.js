@@ -147,8 +147,16 @@
         window[TOTAL_KEY] = total;
 
         const page = document.documentElement;
-        window.scrollTo({ top: step * window.innerHeight, behavior: 'instant' });
         const bottom = step * window.innerHeight >= page.scrollHeight;
+        const firstUncollected = bottom ? wrappers.find((wrapper) => {
+            const idx = Number.parseInt(wrapper.getAttribute('data-page-index') || '', 10);
+            return Number.isInteger(idx) && idx >= 0 && !collected.has(idx);
+        }) : null;
+        if (firstUncollected) {
+            firstUncollected.scrollIntoView?.({ block: 'center', behavior: 'instant' });
+        } else {
+            window.scrollTo({ top: step * window.innerHeight, behavior: 'instant' });
+        }
 
         const pages = [];
         let veilCount = 0;

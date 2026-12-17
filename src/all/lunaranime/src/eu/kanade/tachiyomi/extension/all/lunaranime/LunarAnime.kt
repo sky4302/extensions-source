@@ -357,7 +357,7 @@ abstract class LunarAnime :
                         useWideViewPort = true
                         loadWithOverviewMode = true
                         configureNativeWebView()
-                        onPageStarted { navigations++ }
+                        onPageStarted { if (it != "about:blank") navigations++ }
                         onPageFinished { ready.complete(this) }
                         onReceivedError { request, error ->
                             val host = request.url.host.orEmpty()
@@ -508,11 +508,11 @@ abstract class LunarAnime :
         private const val READER_SCRIPT = "/assets/lunar-reader.js"
         private val TAB_TIMEOUT = 24.hours
         private val IDLE_TIMEOUT = 30.minutes
-        private val READ_TIMEOUT = 150.seconds
+        private val READ_TIMEOUT = 90.seconds
         private val CHECK_TIMEOUT = 3.minutes
         private val CHECK_GRACE = 1.seconds
         private val POLL_INTERVAL = 500.milliseconds
-        private val SCRIPT_TIMEOUT = 5.seconds
+        private val SCRIPT_TIMEOUT = 10.seconds
         private val VEIL_SETTLE = 2.seconds
         private val VEIL_CACHE_TTL = 1.hours
         private const val AD_ZONE = 11766012
@@ -534,6 +534,7 @@ abstract class LunarAnime :
                 const origFetch = window.fetch;
                 const origPostMessage = typeof Worker !== 'undefined' ? Worker.prototype.postMessage : null;
                 const readyCanvases = new WeakSet();
+                const captureCache = new WeakMap();
                 const wrappedWorkers = new WeakSet();
                 const pendingWorkerIds = new Set();
                 let pendingFetchVeils = 0;
@@ -550,7 +551,10 @@ abstract class LunarAnime :
                         return;
                     }
                     const result = origDrawImage.apply(this, arguments);
-                    if (this && this.canvas) readyCanvases.add(this.canvas);
+                    if (this && this.canvas) {
+                        readyCanvases.add(this.canvas);
+                        captureCache.delete(this.canvas);
+                    }
                     return result;
                 };
 
@@ -597,10 +601,13 @@ abstract class LunarAnime :
                         hasPending: () => pendingFetchVeils > 0 || pendingWorkerIds.size > 0,
                         capture: (canvas) => {
                             if (!readyCanvases.has(canvas) || !canvas.width || !canvas.height) return null;
+                            const cached = captureCache.get(canvas);
+                            if (cached) return cached;
                             try {
                                 const webp = origToDataURL.call(canvas, 'image/webp', 0.92);
-                                if (webp.startsWith('data:image/webp')) return webp;
-                                return origToDataURL.call(canvas, 'image/png');
+                                const out = webp.startsWith('data:image/webp') ? webp : origToDataURL.call(canvas, 'image/png');
+                                captureCache.set(canvas, out);
+                                return out;
                             } catch {
                                 return null;
                             }
