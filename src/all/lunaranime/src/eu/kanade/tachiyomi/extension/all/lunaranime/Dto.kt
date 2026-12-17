@@ -154,7 +154,7 @@ class LunarReaderState(
     val area: String?,
     val decoy: Boolean = false,
     val path: String?,
-    val diag: String? = null,
+    val diag: String?,
 )
 
 @Serializable

@@ -471,7 +471,7 @@ abstract class LunarAnime :
                     if (deadline.hasPassedNow()) {
                         val baseMsg = if (sawDecoy) DECOY_IMAGE_MESSAGE else "The chapter did not load, open it in WebView"
                         val stateDetail = lastState?.let {
-                            "${it.total} i${it.mounted} c${it.collected} ${it.diag ?: ""} v${it.veilCount} ${it.path}".trim()
+                            "${it.total} ${it.diag ?: ""} i${it.mounted} c${it.collected} v${it.veilCount} ${it.path}".trim()
                         } ?: "nav=${navigations > before} noState"
                         val detail = listOfNotNull(resourceError, stateDetail).joinToString("; ")
                         throw IOException("$baseMsg [$detail]")
@@ -545,6 +545,26 @@ abstract class LunarAnime :
                     Object.defineProperty(Document.prototype, 'hidden', { get: () => false, configurable: true });
                     Object.defineProperty(Document.prototype, 'visibilityState', { get: () => 'visible', configurable: true });
                 } catch {}
+                if (typeof Storage !== 'undefined') {
+                    const origGetItem = Storage.prototype.getItem;
+                    Storage.prototype.getItem = function (key) {
+                        const val = origGetItem.apply(this, arguments);
+                        if (val && key === 'mangaReaderSettings') {
+                            try {
+                                if (this === window.localStorage) {
+                                    const parsed = JSON.parse(val);
+                                    if (parsed && typeof parsed === 'object') {
+                                        parsed.canvasRenderingEnabled = false;
+                                        parsed.onePageViewEnabled = false;
+                                        parsed.imageQuality = 100;
+                                        return JSON.stringify(parsed);
+                                    }
+                                }
+                            } catch {}
+                        }
+                        return val;
+                    };
+                }
                 // Blink's compositor suspends native IntersectionObserver in an unattached WebView; compute from layout geometry instead.
                 const ioInstances = new Set();
                 let ioTimer = null;

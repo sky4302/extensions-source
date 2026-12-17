@@ -186,7 +186,7 @@
         const firstBox = first?.getBoundingClientRect?.();
         const boxStr = firstBox ? `${Math.round(firstBox.width)}x${Math.round(firstBox.height)}` : '';
         const ioStr = hook?.ioInfo?.() || 'x';
-        const diag = `h${hook ? 1 : 0} o${ioStr} ${firstTag} ${boxStr}`.trim();
+        const diag = `${firstTag} h${hook ? 1 : 0} o${ioStr} ${boxStr}`.trim();
 
         return {
             pages: pages.length === total ? pages : null,
